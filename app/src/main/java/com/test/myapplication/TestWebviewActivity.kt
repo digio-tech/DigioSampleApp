@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import android.text.TextUtils
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -19,12 +20,17 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
 
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -95,17 +101,59 @@ class TestWebviewActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
         val doc_id = intent.getStringExtra("doc_id")
         val identifier = intent.getStringExtra("identifier")
         val token = intent.getStringExtra("token")
         val environment = intent.getStringExtra("environment")
         Log.e("Check_environment","$environment")
-        setContentView(setupWebView(
+         val rootView = setupWebView(
             documentId = doc_id.toString(),
             identifier = identifier.toString(),
             tokenId = token.toString(),
             environment = environment.toString()
-        ))
+        )
+        val container = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )}
+
+        container.addView(
+                rootView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+
+
+        setContentView(container)
+
+        ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(
+                systemBars.left,
+                systemBars.top,
+                systemBars.right,
+                systemBars.bottom
+            )
+            insets
+        }
+        ViewCompat.requestApplyInsets(container)
+
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
     }
 
 
@@ -208,6 +256,9 @@ class TestWebviewActivity : ComponentActivity() {
 
             override fun onPermissionRequest(request: PermissionRequest?) {
                 pendingPermissionRequest = request
+                request?.resources?.forEach {
+                    Log.d("TestCheck", it)
+                }
                 // Check if all necessary permissions are granted
                 if (hasAllPermissions()) {
                     request?.grant(request.resources)
@@ -326,7 +377,6 @@ class TestWebviewActivity : ComponentActivity() {
             urlBuilder.append(key).append("=").append(value)
         }
         Log.d("Construct_Url","$urlBuilder")
-
         return urlBuilder.toString()
     }
 

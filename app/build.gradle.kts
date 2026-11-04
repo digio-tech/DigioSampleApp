@@ -1,5 +1,3 @@
-import org.gradle.api.internal.provider.Providers.changing
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -22,19 +20,27 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = signingConfigs.getByName("debug")
+        }
+        debug {
+            isMinifyEnabled = false
+            isShrinkResources = false
+            proguardFiles (getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+//        isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions {
-        jvmTarget = "17"
+        jvmTarget = "11"
     }
     buildFeatures {
 //        compose = true
@@ -45,9 +51,13 @@ android {
 }
 
 dependencies {
+//    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
+    // Local Digio AARs under app/libs/ — overrides Jitpack for the 8 Digio modules
+    // we're testing (gateway, api_client, stateless, permissions, image_processor,
+    // sdk_ml_camera, esign_biometrics, esign_mandate). The 8 Jitpack coordinates
+    // below are commented out to avoid duplicate-class conflicts.
 //    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
-
-    implementation(libs.androidx.core.ktx)
+//    implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
@@ -70,7 +80,7 @@ dependencies {
     implementation("androidx.navigation:navigation-ui-ktx")
 //
 //
-    implementation(platform("com.github.digio-tech:digio-bom:v1.0.73"))
+    implementation(platform("com.github.digio-tech:digio-bom:v1.0.93"))
 //    implementation(platform("com.github.digio-tech:digio-bom:v1.0.40-beta-2"))
 //
     implementation("com.github.digio-tech:gateway")
@@ -85,8 +95,7 @@ dependencies {
     implementation("com.github.digio-tech:digio_permissions")
     implementation("com.google.android.gms:play-services-location")
 
-//    implementation("com.github.digio-tech:sdk_offlinekyc")
-    implementation("org.simpleframework:simple-xml:2.7.1")
+//    implementation("org.simpleframework:simple-xml:2.7.1")
     // Latest stable version for Glide
     implementation("com.github.bumptech.glide:glide")
 
@@ -98,9 +107,9 @@ dependencies {
 //    }
 
 
-//    implementation("com.github.digio-tech:esign_otp")
+
     implementation("com.github.digio-tech:protean-esign")
-//    implementation 'com.github.digio-tech:protean-esign'
+
 
     implementation("com.github.digio-tech:cvl_esign")
     implementation("com.scottyab:rootbeer-lib")
@@ -127,7 +136,6 @@ dependencies {
     implementation("androidx.camera:camera-video")
     implementation("androidx.preference:preference-ktx")
     implementation("androidx.exifinterface:exifinterface")
-    implementation("com.github.digio-tech:api_client")
 
     implementation ("com.airbnb.android:lottie:6.6.6")
 

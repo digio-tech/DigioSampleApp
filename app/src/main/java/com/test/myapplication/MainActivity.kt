@@ -8,6 +8,9 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import coil.size.ViewSizeResolver
 import com.test.myapplication.databinding.ActivityMainBinding
 import `in`.digio.sdk.gateway.Digio
@@ -27,13 +30,19 @@ class MainActivity : ComponentActivity(), DigioSuccessFailureInterface {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { v, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
+            insets
+        }
         // Set default values
-        binding.documentIdEdit.setText("KID26XXXXX318W6GINSEMJWSB") // enter your Request ID
-        binding.emailMobileEdit.setText("ak@digio.in") // identifier email/phone
-        binding.gwtEdit.setText("GWT2602180xxxxx71V5FARDFUR9153S") // token optional
+        binding.documentIdEdit.setText("KIDXXXXXXXXUB2M8A3") // enter your Request ID
+        binding.emailMobileEdit.setText("akash.kumar@digio.in") // identifier email/phone
+        binding.gwtEdit.setText("GWT26110XXXXXXXXY46WPKS") // token optional
 
         binding.serviceModeEdit.setText(DigioServiceMode.OTP.toString())
         binding.envEdit.setText(DigioEnvironment.PRODUCTION.toString())

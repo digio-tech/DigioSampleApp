@@ -9,14 +9,10 @@ import android.widget.LinearLayout
 import android.widget.Space
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import `in`.digio.digiostateless.DigioSelfieConfig
 import `in`.digio.digiostateless.DigioStatelessConfig
 import `in`.digio.digiostateless.DigioStatelessFlow
-import `in`.digio.digiostateless.DigioStatelessUpiConfig
 import `in`.digio.digiostateless.enums.DigioStatelessFeature
 import `in`.digio.digiostateless.enums.DigioStatelessPspMode
 import `in`.digio.digiostateless.enums.DigioStatelessUpiServiceMode
@@ -75,7 +71,8 @@ class StatelessActivity : ComponentActivity() {
             )
         }
         val statelssUpiRpdBtn = Button(this).apply {
-            text = "UPI RPD"
+            text = "Take Selfie"
+//            text = "UPI RPD"
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -91,7 +88,7 @@ class StatelessActivity : ComponentActivity() {
 
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                400 // fixed height for scrolling area
+                500 // fixed height for scrolling area
             )
         }
 
@@ -103,10 +100,7 @@ class StatelessActivity : ComponentActivity() {
             )
         }
         statelssUpiRpdBtn.setOnClickListener {
-            startStatelessUpi(
-                serviceMode = DigioStatelessUpiServiceMode.REVERSE_PENNY_DROP,
-                requestId = "KID260603162158400XEXUZA7AC187MF"
-            )
+            startStatelessSelfie()
 
             appendLog("UPI RPD initiated")
         }
@@ -121,44 +115,31 @@ class StatelessActivity : ComponentActivity() {
     }
 
 
-    private fun startStatelessUpi(
-        serviceMode: DigioStatelessUpiServiceMode,
-        requestId: String,
-        pspMode: DigioStatelessPspMode = DigioStatelessPspMode.SDK_PICKER,
-        pspPackage: String? = null,
-        upiIntentUri: String? = null,
-        loaderColor: Int? = null
+    private fun startStatelessSelfie(
     ) {
-        if (requestId.isBlank()) {
-            appendLog("Set a valid requestId in TestCameraScreen for ${serviceMode.name} before launching.")
-            return
-        }
         val txnId = "TXN${System.currentTimeMillis()}${(1000..9999).random()}"
         val config = DigioStatelessConfig(
-            environment = `in`.digio.digiostateless.enums.DigioEnvironment.PRODUCTION,
-            clientId = "Your client ID",
-            features = listOf(DigioStatelessFeature.UPI),
-            upiConfig = DigioStatelessUpiConfig(
-                serviceMode = serviceMode,
-                requestId = requestId,
-                pspMode = pspMode,
-                pspPackage = pspPackage,
-                upiIntentUri = upiIntentUri,
-                logoUrl = "https://resources.groww.in/web-assets/img/website-logo/groww_logo.webp",
-                loaderColor = loaderColor
+            environment = `in`.digio.digiostateless.enums.DigioEnvironment.SANDBOX,
+            clientId = "", // Your client ID
+            features = listOf(DigioStatelessFeature.SELFIE),
+            selfieConfig = DigioSelfieConfig(
+                autoCapture = false,
+                enableLiveness = false,
+                showInstruction = false,
+                hasGeotagging = true,
+                previewSkip = false,
+                logoUrl = "https://www.digio.in/images/digio_blue.png" // Replace with your logo url
             ),
-            token =
-                SdkJwtGenerator.generateToken(
-                    "Your client Secret",
-                    txnId,
-//                "TEST_flow_Selfie_RPD",
-                    "RPD",
-                    "akash.kumar@digio.in",
-                    864000
+
+
+            token = SdkJwtGenerator.generateToken(
+                    "", // Your client Secret
+                    txnId, // your transaction ID
+                    "", // Replace with Your workflow/template name
+                    "akash.kumar@digio.in", // customer email/phone as identifier
+                    864000 // expiry time in milliseconds
                 )
         )
-        Log.e("HostCLIENT", "UPI ${serviceMode.name} token: ${config.token}")
-
         DigioStatelessFlow.start(
             activity = this,
             config = config,
