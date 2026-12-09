@@ -94,6 +94,7 @@ dependencies {
     implementation("com.google.code.gson:gson")
     implementation("com.github.digio-tech:digio_permissions")
     implementation("com.google.android.gms:play-services-location")
+    implementation("com.google.android.gms:play-services-auth-api-phone:18.2.0")
 
 //    implementation("org.simpleframework:simple-xml:2.7.1")
     // Latest stable version for Glide

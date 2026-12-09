@@ -3,9 +3,13 @@ package com.test.myapplication
 import android.app.Activity
 import android.Manifest
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.text.TextUtils
@@ -13,6 +17,7 @@ import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -29,8 +34,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.android.gms.auth.api.phone.SmsRetriever
+import com.google.android.gms.common.api.CommonStatusCodes
+import com.google.android.gms.common.api.Status
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -47,6 +56,51 @@ class TestWebviewActivity : ComponentActivity() {
     var geoLocationOrigin: String? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var cameraImageUri: Uri? = null
+
+    private var smsReceiverRegistered = false
+    private var smsListenerActive = false
+
+    private val smsConsentReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != SmsRetriever.SMS_RETRIEVED_ACTION) return
+            val extras = intent.extras ?: return
+            val status = extras.get(SmsRetriever.EXTRA_STATUS) as? Status ?: return
+            when (status.statusCode) {
+                CommonStatusCodes.SUCCESS -> {
+                    val consentIntent = IntentCompat.getParcelableExtra(
+                        intent, SmsRetriever.EXTRA_CONSENT_INTENT, Intent::class.java
+                    ) ?: return
+                    try {
+                        smsConsentLauncher.launch(consentIntent)
+                    } catch (e: Exception) {
+                        Log.e("SmsConsent", "launch failed", e)
+                    }
+                }
+                CommonStatusCodes.TIMEOUT -> {
+                    smsListenerActive = false
+                    Log.d("SmsConsent", "timeout — re-arming")
+                    startSmsUserConsent()
+                }
+            }
+        }
+    }
+
+    private val smsConsentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        smsListenerActive = false
+        if (result.resultCode == Activity.RESULT_OK) {
+            val message = result.data?.getStringExtra(SmsRetriever.EXTRA_SMS_MESSAGE)
+            if (message != null) {
+                val otp = Regex("\\b(\\d{4,8})\\b").find(message)?.value
+                Log.d("SmsConsent", "numeric OTP found in message")
+                if (otp != null) injectOtpIntoWebView(otp)
+                else Log.d("SmsConsent", "no numeric OTP found in message")
+            }
+        } else {
+            Log.d("SmsConsent", "user denied consent")
+        }
+    }
 
     /** file chooser **/
     private val fileChooserLauncher = registerForActivityResult(
@@ -160,10 +214,12 @@ class TestWebviewActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         webView.onResume()
+        registerSmsConsentReceiver()
     }
 
     override fun onPause() {
         webView.onPause()
+        unregisterSmsConsentReceiver()
         super.onPause()
     }
 
@@ -175,6 +231,139 @@ class TestWebviewActivity : ComponentActivity() {
             destroy()
         }
         super.onDestroy()
+    }
+
+    private fun registerSmsConsentReceiver() {
+        if (smsReceiverRegistered) return
+        val filter = IntentFilter(SmsRetriever.SMS_RETRIEVED_ACTION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(
+                smsConsentReceiver,
+                filter,
+                SmsRetriever.SEND_PERMISSION,
+                null,
+                Context.RECEIVER_EXPORTED
+            )
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(smsConsentReceiver, filter, SmsRetriever.SEND_PERMISSION, null)
+        }
+        smsReceiverRegistered = true
+    }
+
+    private fun unregisterSmsConsentReceiver() {
+        if (!smsReceiverRegistered) return
+        try {
+            unregisterReceiver(smsConsentReceiver)
+        } catch (_: IllegalArgumentException) {
+        }
+        smsReceiverRegistered = false
+    }
+
+    private fun startSmsUserConsent() {
+        if (smsListenerActive) return
+        smsListenerActive = true
+        SmsRetriever.getClient(this).startSmsUserConsent(null)
+            .addOnSuccessListener { Log.d("SmsConsent", "listening for SMS (5 min window)") }
+            .addOnFailureListener {
+                smsListenerActive = false
+                Log.e("SmsConsent", "startSmsUserConsent failed", it)
+            }
+    }
+
+    private fun injectOtpIntoWebView(otp: String) {
+        val js = """
+            (function() {
+                var sel = 'input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[aria-label*="otp" i], input[placeholder*="otp" i], input[name*="code" i], input[id*="code" i], input[id^="otp_" i], input[name^="otp_" i]';
+                var all = Array.prototype.slice.call(document.querySelectorAll(sel));
+
+                function visible(el) {
+                    if (!el) return false;
+                    if (el.disabled || el.readOnly) return false;
+                    if (el.type === 'hidden') return false;
+                    var r = el.getBoundingClientRect();
+                    if (r.width === 0 || r.height === 0) return false;
+                    var cs = window.getComputedStyle(el);
+                    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+                    return true;
+                }
+
+                function summarize(el) {
+                    return {
+                        tag: el.tagName,
+                        id: el.id || '',
+                        name: el.name || '',
+                        type: el.type || '',
+                        maxLength: el.maxLength,
+                        visible: visible(el)
+                    };
+                }
+
+                try {
+                    AndroidOtpBridge.log('matched=' + all.length + ' ' + JSON.stringify(all.map(summarize)));
+                } catch (e) {}
+
+                var inputs = all.filter(visible);
+                if (inputs.length === 0) { try { AndroidOtpBridge.log('no visible inputs'); } catch(e){} return; }
+
+                var otp = "$otp";
+
+                var nativeInputSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                function setValue(el, val) {
+                    try { nativeInputSetter.call(el, val); } catch (e) { el.value = val; }
+                }
+                function fire(el, ch) {
+                    try { el.dispatchEvent(new KeyboardEvent('keydown', {key: ch, bubbles: true})); } catch(e) {}
+                    try { el.dispatchEvent(new KeyboardEvent('keypress', {key: ch, bubbles: true})); } catch(e) {}
+                    el.dispatchEvent(new Event('input', {bubbles: true}));
+                    try { el.dispatchEvent(new KeyboardEvent('keyup', {key: ch, bubbles: true})); } catch(e) {}
+                    el.dispatchEvent(new Event('change', {bubbles: true}));
+                }
+
+                // Pick a single input that can hold the whole OTP.
+                var singleTarget = null;
+                for (var i = 0; i < inputs.length; i++) {
+                    var el = inputs[i];
+                    if (el.maxLength <= 0 || el.maxLength >= otp.length) {
+                        singleTarget = el;
+                        break;
+                    }
+                }
+
+                if (singleTarget) {
+                    try { AndroidOtpBridge.log('fill single target id=' + singleTarget.id); } catch(e){}
+                    singleTarget.focus();
+                    setValue(singleTarget, otp);
+                    fire(singleTarget, otp.charAt(otp.length - 1));
+                    singleTarget.blur();
+                    return;
+                }
+
+                // Multi-box fallback: one char per visible input, up to otp length.
+                var n = Math.min(inputs.length, otp.length);
+                try { AndroidOtpBridge.log('fill multi-box n=' + n); } catch(e){}
+                for (var i = 0; i < n; i++) {
+                    var inp = inputs[i];
+                    inp.focus();
+                    setValue(inp, otp.charAt(i));
+                    fire(inp, otp.charAt(i));
+                }
+                if (inputs[n - 1]) inputs[n - 1].blur();
+            })();
+        """.trimIndent()
+        webView.post { webView.evaluateJavascript(js, null) }
+    }
+
+    private inner class OtpAutofillBridge {
+        @JavascriptInterface
+        fun onOtpFieldDetected() {
+            runOnUiThread { startSmsUserConsent() }
+        }
+
+        @JavascriptInterface
+        fun log(msg: String) {
+            Log.d("SmsConsent", "[js] $msg")
+        }
     }
 
     /** web view configuration/setup **/
@@ -214,7 +403,33 @@ class TestWebviewActivity : ComponentActivity() {
         webView.clearCache(true)
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         webView.requestFocus(View.FOCUS_DOWN)
+        webView.addJavascriptInterface(OtpAutofillBridge(), "AndroidOtpBridge")
+        startSmsUserConsent()
         return webView
+    }
+
+    private fun injectOtpDetector() {
+        val detectorJs = """
+            (function() {
+                if (window.__otpDetectorInstalled) return;
+                window.__otpDetectorInstalled = true;
+                var sel = 'input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[aria-label*="otp" i], input[placeholder*="otp" i], input[name*="code" i], input[id*="code" i]';
+                function check() {
+                    if (document.querySelector(sel)) {
+                        try { AndroidOtpBridge.onOtpFieldDetected(); } catch (e) {}
+                        return true;
+                    }
+                    return false;
+                }
+                if (check()) return;
+                var obs = new MutationObserver(function() {
+                    if (check()) obs.disconnect();
+                });
+                obs.observe(document.documentElement, {childList: true, subtree: true});
+                setTimeout(function(){ obs.disconnect(); }, 60000);
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(detectorJs, null)
     }
 
     /** Handle web view callbacks **/
@@ -230,6 +445,11 @@ class TestWebviewActivity : ComponentActivity() {
                     parseResult(uri)
                 }
                 return super.shouldOverrideUrlLoading(view, request)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                injectOtpDetector()
             }
         }
 
