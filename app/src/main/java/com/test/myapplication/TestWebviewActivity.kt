@@ -17,7 +17,6 @@ import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
-import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -37,6 +36,10 @@ import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.google.android.gms.auth.api.phone.SmsRetriever
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Status
@@ -45,6 +48,7 @@ import java.io.File
 import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.Collections
 
 
 class TestWebviewActivity : ComponentActivity() {
@@ -59,6 +63,31 @@ class TestWebviewActivity : ComponentActivity() {
 
     private var smsReceiverRegistered = false
     private var smsListenerActive = false
+
+    private val allowedOriginRules = setOf(
+        "https://*.digio.in",
+        "https://*.digitallocker.gov.in",
+        "https://*.npci.org.in",
+        "https://*.egov-nsdl.com",
+        "https://*.cdslindia.com",
+        "https://*.vsign.in",
+        "https://*.e-mudhra.com",
+        "https://*.emudhra.com",
+        "https://*.egov.proteantech.in",
+    )
+
+    private val otpReplyProxies: MutableSet<JavaScriptReplyProxy> =
+        Collections.synchronizedSet(mutableSetOf())
+
+    private val otpBridgeListener = WebViewCompat.WebMessageListener { _, message, _, _, replyProxy ->
+        val data = message.data ?: return@WebMessageListener
+        otpReplyProxies.add(replyProxy)
+        when {
+            data.startsWith("READY") -> startSmsUserConsent()
+            data.startsWith("DETECTED") -> startSmsUserConsent()
+            data.startsWith("LOG:") -> Log.d("SmsConsent", "[js] ${data.removePrefix("LOG:")}")
+        }
+    }
 
     private val smsConsentReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -94,12 +123,13 @@ class TestWebviewActivity : ComponentActivity() {
             if (message != null) {
                 val otp = Regex("\\b(\\d{4,8})\\b").find(message)?.value
                 Log.d("SmsConsent", "numeric OTP found in message")
-                if (otp != null) injectOtpIntoWebView(otp)
+                if (otp != null) broadcastOtpToFrames(otp)
                 else Log.d("SmsConsent", "no numeric OTP found in message")
             }
         } else {
             Log.d("SmsConsent", "user denied consent")
         }
+        startSmsUserConsent()
     }
 
     /** file chooser **/
@@ -271,43 +301,30 @@ class TestWebviewActivity : ComponentActivity() {
             }
     }
 
-    private fun injectOtpIntoWebView(otp: String) {
-        val js = """
-            (function() {
-                var sel = 'input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[aria-label*="otp" i], input[placeholder*="otp" i], input[name*="code" i], input[id*="code" i], input[id^="otp_" i], input[name^="otp_" i]';
-                var all = Array.prototype.slice.call(document.querySelectorAll(sel));
+    private val otpBridgeScript = """
+        (function() {
+            if (window.__otpBridgeInstalled) return;
+            window.__otpBridgeInstalled = true;
 
-                function visible(el) {
-                    if (!el) return false;
-                    if (el.disabled || el.readOnly) return false;
-                    if (el.type === 'hidden') return false;
-                    var r = el.getBoundingClientRect();
-                    if (r.width === 0 || r.height === 0) return false;
-                    var cs = window.getComputedStyle(el);
-                    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
-                    return true;
+            var sel = 'input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[aria-label*="otp" i], input[placeholder*="otp" i], input[name*="code" i], input[id*="code" i], input[id^="otp_" i], input[name^="otp_" i]';
+
+            function visible(el) {
+                if (!el) return false;
+                if (el.disabled || el.readOnly) return false;
+                if (el.type === 'hidden') return false;
+                var r = el.getBoundingClientRect();
+                if (r.width === 0 || r.height === 0) return false;
+                var cs = window.getComputedStyle(el);
+                if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+                return true;
+            }
+
+            function fillOtp(otp) {
+                var inputs = Array.prototype.slice.call(document.querySelectorAll(sel)).filter(visible);
+                if (inputs.length === 0) {
+                    try { AndroidOtpBridge.postMessage('LOG:no visible inputs @ ' + location.origin); } catch(e){}
+                    return;
                 }
-
-                function summarize(el) {
-                    return {
-                        tag: el.tagName,
-                        id: el.id || '',
-                        name: el.name || '',
-                        type: el.type || '',
-                        maxLength: el.maxLength,
-                        visible: visible(el)
-                    };
-                }
-
-                try {
-                    AndroidOtpBridge.log('matched=' + all.length + ' ' + JSON.stringify(all.map(summarize)));
-                } catch (e) {}
-
-                var inputs = all.filter(visible);
-                if (inputs.length === 0) { try { AndroidOtpBridge.log('no visible inputs'); } catch(e){} return; }
-
-                var otp = "$otp";
-
                 var nativeInputSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                 function setValue(el, val) {
                     try { nativeInputSetter.call(el, val); } catch (e) { el.value = val; }
@@ -319,29 +336,21 @@ class TestWebviewActivity : ComponentActivity() {
                     try { el.dispatchEvent(new KeyboardEvent('keyup', {key: ch, bubbles: true})); } catch(e) {}
                     el.dispatchEvent(new Event('change', {bubbles: true}));
                 }
-
-                // Pick a single input that can hold the whole OTP.
                 var singleTarget = null;
                 for (var i = 0; i < inputs.length; i++) {
                     var el = inputs[i];
-                    if (el.maxLength <= 0 || el.maxLength >= otp.length) {
-                        singleTarget = el;
-                        break;
-                    }
+                    if (el.maxLength <= 0 || el.maxLength >= otp.length) { singleTarget = el; break; }
                 }
-
                 if (singleTarget) {
-                    try { AndroidOtpBridge.log('fill single target id=' + singleTarget.id); } catch(e){}
+                    try { AndroidOtpBridge.postMessage('LOG:fill single id=' + singleTarget.id + ' @ ' + location.origin); } catch(e){}
                     singleTarget.focus();
                     setValue(singleTarget, otp);
                     fire(singleTarget, otp.charAt(otp.length - 1));
                     singleTarget.blur();
                     return;
                 }
-
-                // Multi-box fallback: one char per visible input, up to otp length.
                 var n = Math.min(inputs.length, otp.length);
-                try { AndroidOtpBridge.log('fill multi-box n=' + n); } catch(e){}
+                try { AndroidOtpBridge.postMessage('LOG:fill multi n=' + n + ' @ ' + location.origin); } catch(e){}
                 for (var i = 0; i < n; i++) {
                     var inp = inputs[i];
                     inp.focus();
@@ -349,20 +358,65 @@ class TestWebviewActivity : ComponentActivity() {
                     fire(inp, otp.charAt(i));
                 }
                 if (inputs[n - 1]) inputs[n - 1].blur();
-            })();
-        """.trimIndent()
-        webView.post { webView.evaluateJavascript(js, null) }
+            }
+
+            function check() {
+                if (document.querySelector(sel)) {
+                    try { AndroidOtpBridge.postMessage('DETECTED:' + location.origin); } catch(e){}
+                    return true;
+                }
+                return false;
+            }
+
+            try { AndroidOtpBridge.postMessage('READY:' + location.origin); } catch(e){}
+
+            AndroidOtpBridge.onmessage = function(ev) {
+                var otp = ev.data;
+                if (!otp) return;
+                fillOtp(otp);
+            };
+
+            if (!check()) {
+                var obs = new MutationObserver(function() { if (check()) obs.disconnect(); });
+                obs.observe(document.documentElement, {childList: true, subtree: true});
+                setTimeout(function(){ obs.disconnect(); }, 60000);
+            }
+        })();
+    """.trimIndent()
+
+    /**
+     * OTP autofill bridge.
+     *
+     * Delivers the OTP to every frame (main + cross-origin iframes such as eMudhra,
+     * DigiLocker/MeriPehchaan, NPCI, NSDL, CDSL, vSign, Protean) via the modern
+     * androidx.webkit APIs. The injected script runs inside each matching frame's
+     * own JS context and only sets the value of a locally-detected OTP input.
+     * No data flows out.
+     */
+    @android.annotation.SuppressLint("RequiresFeature")
+    private fun setupOtpBridge() {
+        val listenerSupported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        val docStartSupported = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        if (!listenerSupported || !docStartSupported) {
+            Log.w("SmsConsent", "WebView lacks per-frame bridge features; main-frame only")
+            return
+        }
+        WebViewCompat.addWebMessageListener(
+            webView, "AndroidOtpBridge", allowedOriginRules, otpBridgeListener
+        )
+        WebViewCompat.addDocumentStartJavaScript(webView, otpBridgeScript, allowedOriginRules)
     }
 
-    private inner class OtpAutofillBridge {
-        @JavascriptInterface
-        fun onOtpFieldDetected() {
-            runOnUiThread { startSmsUserConsent() }
-        }
-
-        @JavascriptInterface
-        fun log(msg: String) {
-            Log.d("SmsConsent", "[js] $msg")
+    private fun broadcastOtpToFrames(otp: String) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        synchronized(otpReplyProxies) {
+            otpReplyProxies.forEach { proxy ->
+                try {
+                    proxy.postMessage(otp)
+                } catch (e: Exception) {
+                    Log.w("SmsConsent", "replyProxy post failed", e)
+                }
+            }
         }
     }
 
@@ -373,6 +427,7 @@ class TestWebviewActivity : ComponentActivity() {
         tokenId: String,
         environment: String
     ):WebView {
+        if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         webView = WebView(this).apply {
             setupWebViewClient()
             isFocusable = true
@@ -403,33 +458,9 @@ class TestWebviewActivity : ComponentActivity() {
         webView.clearCache(true)
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         webView.requestFocus(View.FOCUS_DOWN)
-        webView.addJavascriptInterface(OtpAutofillBridge(), "AndroidOtpBridge")
+        setupOtpBridge()
         startSmsUserConsent()
         return webView
-    }
-
-    private fun injectOtpDetector() {
-        val detectorJs = """
-            (function() {
-                if (window.__otpDetectorInstalled) return;
-                window.__otpDetectorInstalled = true;
-                var sel = 'input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[aria-label*="otp" i], input[placeholder*="otp" i], input[name*="code" i], input[id*="code" i]';
-                function check() {
-                    if (document.querySelector(sel)) {
-                        try { AndroidOtpBridge.onOtpFieldDetected(); } catch (e) {}
-                        return true;
-                    }
-                    return false;
-                }
-                if (check()) return;
-                var obs = new MutationObserver(function() {
-                    if (check()) obs.disconnect();
-                });
-                obs.observe(document.documentElement, {childList: true, subtree: true});
-                setTimeout(function(){ obs.disconnect(); }, 60000);
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(detectorJs, null)
     }
 
     /** Handle web view callbacks **/
@@ -447,10 +478,6 @@ class TestWebviewActivity : ComponentActivity() {
                 return super.shouldOverrideUrlLoading(view, request)
             }
 
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                injectOtpDetector()
-            }
         }
 
         webChromeClient = object :WebChromeClient() {

@@ -46,7 +46,7 @@ android {
 //        compose = true
         viewBinding = true
         dataBinding = true
-
+        buildConfig = true
     }
 }
 
@@ -95,6 +95,7 @@ dependencies {
     implementation("com.github.digio-tech:digio_permissions")
     implementation("com.google.android.gms:play-services-location")
     implementation("com.google.android.gms:play-services-auth-api-phone:18.2.0")
+    implementation("androidx.webkit:webkit:1.12.1")
 
 //    implementation("org.simpleframework:simple-xml:2.7.1")
     // Latest stable version for Glide
@@ -171,10 +172,10 @@ dependencies {
 //    implementation("com.github.amitshekhariitbhu.Fast-Android-Networking:android-networking")
     implementation("com.auth0:java-jwt:4.5.1") // to generate JWT token
 
-
-    implementation("com.emudhra:esign:1.0.0-SNAPSHOT") {
-        isChanging = true
-    }
+    implementation("com.github.digio-tech:eMudhra_esign:v1.0.7")
+//    implementation("com.emudhra:esign:1.0.0-SNAPSHOT") {
+//        isChanging = true
+//    }
 
     implementation("org.bouncycastle:bcprov-jdk16:1.45")
 
