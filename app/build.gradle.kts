@@ -12,8 +12,8 @@ android {
         applicationId = "com.test.myapplication"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 3
+        versionName = "1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -80,7 +80,7 @@ dependencies {
     implementation("androidx.navigation:navigation-ui-ktx")
 //
 //
-    implementation(platform("com.github.digio-tech:digio-bom:v1.0.93"))
+    implementation(platform("com.github.digio-tech:digio-bom:v1.0.94"))
 //    implementation(platform("com.github.digio-tech:digio-bom:v1.0.40-beta-2"))
 //
     implementation("com.github.digio-tech:gateway")
@@ -94,8 +94,6 @@ dependencies {
     implementation("com.google.code.gson:gson")
     implementation("com.github.digio-tech:digio_permissions")
     implementation("com.google.android.gms:play-services-location")
-    implementation("com.google.android.gms:play-services-auth-api-phone:18.2.0")
-    implementation("androidx.webkit:webkit:1.12.1")
 
 //    implementation("org.simpleframework:simple-xml:2.7.1")
     // Latest stable version for Glide
@@ -186,4 +184,7 @@ dependencies {
         exclude(group = "javax.xml.stream", module = "stax-api")
     }
 
+    // Auto read otp
+    implementation("com.google.android.gms:play-services-auth-api-phone")
+    implementation("androidx.webkit:webkit")
 }

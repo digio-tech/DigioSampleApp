@@ -136,7 +136,7 @@ class StatelessActivity : ComponentActivity() {
                     "", // Your client Secret
                     txnId, // your transaction ID
                     "", // Replace with Your workflow/template name
-                    "akash.kumar@digio.in", // customer email/phone as identifier
+                    "", // customer email/phone number as identifier
                     864000 // expiry time in milliseconds
                 )
         )
@@ -145,7 +145,6 @@ class StatelessActivity : ComponentActivity() {
             config = config,
             launcher = digioLauncher,
             eventListener = { event ->
-                // event = JSONObject {"screen": "...", "action": "..."}
                 Log.e("CheckEvent","${event}")
             }
         )
